@@ -4,6 +4,8 @@ This repo is part of the docker environment for nerdz (`nerdzeu/docker`).
 
 It is the image proxy of the site (`media.nerdz.eu/camo/`): [go-camo](https://github.com/cactus/go-camo)
 listening on port 8081. Until 2.0.0 it was [atmos/camo](https://github.com/atmos/camo) on Node 14.
+Since 2.0.1 go-camo is built from source (its pinned release, `GO_CAMO_COMMIT`) with the current
+Go and `golang.org/x/net`, on Alpine with its packages upgraded.
 
 ## Configuration
 
@@ -28,5 +30,14 @@ docker build -t <name> .
 
 ## Checks
 
-`ci/check.sh` (needs Docker) is what the CI runs: hadolint, then it builds the image and fetches
-an image through it with a signed URL, and with a wrongly signed one (refused).
+- `ci/check.sh`, on every pull request: hadolint and `trivy config` (the Dockerfile, not built).
+- `ci/image-test.sh IMAGE`: the built image proxies a signed URL and refuses a wrongly signed one.
+- `ci/scan.sh IMAGE`: trivy, the image's vulnerabilities; fails on a CRITICAL one that has a fix.
+
+All need Docker and run locally too.
+
+## Release
+
+Push a tag `vX.Y.Z`: the Release workflow builds the image, runs `ci/image-test.sh` and `ci/scan.sh`,
+then pushes `nerdzeu/docker-camo:X.Y.Z` and `latest`. It refuses a version already on Docker Hub.
+Then bump the tag in nerdzeu/docker's `docker-compose.yml`.
