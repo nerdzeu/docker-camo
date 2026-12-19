@@ -1,0 +1,66 @@
+name: Release
+
+# A tag vX.Y.Z builds the image, tests it (ci/image-test.sh, when there is one),
+# scans it (ci/scan.sh) and pushes it to Docker Hub as X.Y.Z and latest. Nothing is
+# built on pull requests or merges: only tags release.
+#
+# Needs the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a Docker Hub access token
+# with write access to the nerdzeu repositories), set for the organization.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    name: Build, scan, push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IMAGE: nerdzeu/${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Docker Hub login
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          [[ -n $DOCKERHUB_USERNAME && -n $DOCKERHUB_TOKEN ]] || { echo "set the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets"; exit 1; }
+          docker login -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
+
+      # a published version is never replaced: production pins versions
+      - name: Not published yet
+        run: |
+          if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$VERSION is already on Docker Hub: tag a new version"; exit 1
+          fi
+
+      # --pull: the latest build of the base image, with its security updates
+      - name: Build
+        run: docker build --pull --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$VERSION" .
+
+      - name: Test
+        run: if [[ -x ci/image-test.sh ]]; then ci/image-test.sh "$IMAGE:$VERSION"; else echo "no ci/image-test.sh"; fi
+
+      - name: Scan (trivy)
+        run: ci/scan.sh "$IMAGE:$VERSION"
+
+      - name: Push
+        run: |
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+          echo "Pushed \`$IMAGE:$VERSION\` and \`latest\`." >> "$GITHUB_STEP_SUMMARY"
